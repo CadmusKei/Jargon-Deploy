@@ -1,6 +1,6 @@
 ---
 # Builds OpenBLAS and OpenMPI from source, then compiles HPL. 
-# Optimized for OpenStack/VM environments using DYNAMIC_ARCH.
+# Forced to install into standard user directory regardless of root escalation.
 #
 - name: Build OpenBLAS, OpenMPI from source and compile HPL
   hosts: compute_nodes
@@ -11,8 +11,10 @@
     openmpi_major: "v5.0"
     arch_name: "Jargon_OpenBLAS"
 
-    # Explicitly defining the directory layout
-    home_dir: "{{ ansible_env.HOME }}"
+    # HARDCODED PATHS - Bypasses root environment redirection
+    home_dir: "/home/jargon"
+    user_name: "jargon"
+    
     src_dir: "{{ home_dir }}/src"
     install_base: "{{ home_dir }}/opt"
     openblas_prefix: "{{ install_base }}/openblas"
@@ -34,13 +36,13 @@
           - wget
           - python3
         state: present
-      become: yes
 
     - name: Ensure src directory exists
       file:
         path: "{{ src_dir }}"
         state: directory
         mode: '0755'
+        owner: "{{ user_name }}"
 
     ########################################
     # OpenBLAS
@@ -53,8 +55,6 @@
         force: no
 
     - name: Build OpenBLAS
-      # DYNAMIC_ARCH=1 guarantees maximum performance across masked OpenStack VMs.
-      # OpenMP is disabled here so we rely strictly on MPI for parallelism.
       shell: make DYNAMIC_ARCH=1 -j$(nproc)
       args:
         chdir: "{{ src_dir }}/OpenBLAS"
@@ -163,10 +163,8 @@
         - { regexp: '^LAdir\s*=.*', replace: "LAdir        = {{ openblas_prefix }}" }
         - { regexp: '^LAinc\s*=.*', replace: "LAinc        =" }
         - { regexp: '^LAlib\s*=.*', replace: "LAlib        = $(LAdir)/lib/libopenblas.a" }
-        # Explicit compiler paths to avoid system overrides
         - { regexp: '^CC\s*=.*', replace: "CC           = {{ openmpi_prefix }}/bin/mpicc" }
         - { regexp: '^LINKER\s*=.*', replace: "LINKER       = {{ openmpi_prefix }}/bin/mpicc" }
-        # Removed -fopenmp since MPI handles parallelism
         - { regexp: '^CCFLAGS\s*=.*', replace: "CCFLAGS      = $(HPL_DEFS) -O3 -fomit-frame-pointer -funroll-loops -W -Wall" }
         - { regexp: '^LDFLAGS\s*=.*', replace: "LDFLAGS      = -O3" }
 
@@ -191,8 +189,19 @@
         - { regexp: '^2 2\s+Qs', replace: "1            Qs" }
 
     ########################################
-    # Verification & Layout Report
+    # Permissions Fix & Verification
     ########################################
+    - name: Ensure jargon user owns all compiled directories
+      file:
+        path: "{{ item }}"
+        owner: "{{ user_name }}"
+        group: "{{ user_name }}"
+        recurse: yes
+      loop:
+        - "{{ src_dir }}"
+        - "{{ install_base }}"
+        - "{{ hpl_dir }}"
+
     - name: Confirm xhpl binary exists
       stat:
         path: "{{ hpl_dir }}/bin/{{ arch_name }}/xhpl"
@@ -218,12 +227,3 @@
     - name: Output Directory Layout
       debug:
         var: layout.stdout_lines
-
-    - name: Report Final Success
-      debug:
-        msg:
-          - "SUCCESS! Environment compiled and verified with DYNAMIC_ARCH."
-          - "OpenBLAS : {{ openblas_prefix }}"
-          - "OpenMPI  : {{ openmpi_prefix }}"
-          - "HPL Path : {{ hpl_dir }}"
-          - "Binary   : {{ hpl_dir }}/bin/{{ arch_name }}/xhpl"
