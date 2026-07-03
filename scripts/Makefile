@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: hpl run user add-hostname chrony-head chrony-compute help
+.PHONY: hpl run user add-hostname chrony-head chrony-compute vpn help
 
 hpl:
 	ansible-playbook -i inventory.ini setup-hpl.yml --ask-become-pass
@@ -14,6 +14,8 @@ chrony-head:
 	ansible-playbook -i inventory.ini chrony-head.yml --ask-become-pass
 chrony-compute:
 	ansible-playbook -i inventory.ini chrony-compute.yml --ask-become-pass
+vpn: 
+	ansible-playbook -i inventory.ini setup-vpn.yml --ask-become-pass
 	
 help:
 	@echo "Available commands:"
@@ -23,3 +25,5 @@ help:
 	@echo "  make add-hostname     Configure hostname and cluster hosts file"
 	@echo "  make chrony-head      Configure head node time sync"
 	@echo "  make chrony-compute   Configure compute node time sync"
+	@echo "  make vpn              Install and get Netbird VPN running"
+

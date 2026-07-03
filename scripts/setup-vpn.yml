@@ -1,0 +1,38 @@
+---
+# setup-netbird.yml
+# Installs NetBird and joins it to your network using a setup key.
+#
+- name: Install and configure NetBird VPN
+  hosts: all
+  become: yes
+  vars_prompt:
+    - name: netbird_setup_key
+      prompt: "Enter your NetBird setup key"
+      private: yes
+
+  tasks:
+    - name: Install NetBird
+      shell: curl -fsSL https://pkgs.netbird.io/install.sh | sh
+      args:
+        creates: /usr/bin/netbird
+
+    - name: Ensure NetBird service is enabled and running
+      systemd:
+        name: netbird
+        enabled: yes
+        state: started
+
+    - name: Connect to NetBird network using setup key
+      command: netbird up --setup-key {{ netbird_setup_key }}
+      register: netbird_up_result
+      changed_when: "'Connected' in netbird_up_result.stdout or 'Connected' in netbird_up_result.stderr"
+
+    - name: Show NetBird interface details
+      command: ip a show wt0
+      register: netbird_iface
+      changed_when: false
+      failed_when: false
+
+    - name: Display NetBird interface
+      debug:
+        var: netbird_iface.stdout_lines

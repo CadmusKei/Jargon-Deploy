@@ -1,0 +1,209 @@
+---
+# buildHPL_source.yml
+# Builds OpenBLAS and OpenMPI from source using native CPU flags,
+# then compiles HPL against both.
+#
+- name: Build OpenBLAS, OpenMPI from source and compile HPL
+  hosts: compute_nodes
+  vars:
+    openblas_version: "v0.3.29"
+    openmpi_version: "5.0.10"
+    openmpi_major: "v5.0"
+ 
+    install_base: "{{ ansible_env.HOME }}/opt"
+    openblas_prefix: "{{ ansible_env.HOME }}/opt/openblas"
+    openmpi_prefix: "{{ ansible_env.HOME }}/opt/openmpi"
+    hpl_dir: "{{ ansible_env.HOME }}/hpl"
+    arch_name: "Jargon_OpenBLAS"
+ 
+  tasks:
+    ########################################
+    # Dependencies
+    ########################################
+    - name: Install build dependencies
+      dnf:
+        name:
+          - gcc
+          - gcc-c++
+          - gcc-gfortran
+          - make
+          - git
+          - wget
+          - python3
+        state: present
+      become: yes
+ 
+    - name: Ensure src directory exists
+      file:
+        path: "{{ ansible_env.HOME }}/src"
+        state: directory
+        mode: '0755'
+ 
+    ########################################
+    # OpenBLAS
+    ########################################
+    - name: Clone OpenBLAS source
+      git:
+        repo: https://github.com/xianyi/OpenBLAS.git
+        dest: "{{ ansible_env.HOME }}/src/OpenBLAS"
+        version: "{{ openblas_version }}"
+        force: no
+ 
+    - name: Build OpenBLAS
+      # DYNAMIC_ARCH=1 - safer than TARGET=NATIVE in VMs/cloud since
+      # the hypervisor may hide CPU features from NATIVE detection.
+      # Selects the best code path at runtime on each node individually.
+      # USE_OPENMP=1 enables multithreaded execution.
+      shell: |
+        make DYNAMIC_ARCH=1 USE_OPENMP=1 -j$(nproc)
+      args:
+        chdir: "{{ ansible_env.HOME }}/src/OpenBLAS"
+        creates: "{{ ansible_env.HOME }}/src/OpenBLAS/libopenblas.a"
+ 
+    - name: Install OpenBLAS
+      shell: |
+        make PREFIX={{ openblas_prefix }} install
+      args:
+        chdir: "{{ ansible_env.HOME }}/src/OpenBLAS"
+        creates: "{{ openblas_prefix }}/lib/libopenblas.a"
+ 
+    ########################################
+    # OpenMPI
+    ########################################
+    - name: Download OpenMPI source tarball
+      get_url:
+        url: "https://download.open-mpi.org/release/open-mpi/{{ openmpi_major }}/openmpi-{{ openmpi_version }}.tar.gz"
+        dest: "{{ ansible_env.HOME }}/src/openmpi-{{ openmpi_version }}.tar.gz"
+ 
+    - name: Unpack OpenMPI tarball
+      unarchive:
+        src: "{{ ansible_env.HOME }}/src/openmpi-{{ openmpi_version }}.tar.gz"
+        dest: "{{ ansible_env.HOME }}/src/"
+        remote_src: yes
+        creates: "{{ ansible_env.HOME }}/src/openmpi-{{ openmpi_version }}"
+ 
+    - name: Configure OpenMPI with native CPU flags
+      shell: |
+        CFLAGS="-Ofast -march=native -mtune=native" \
+        ./configure --prefix={{ openmpi_prefix }}
+      args:
+        chdir: "{{ ansible_env.HOME }}/src/openmpi-{{ openmpi_version }}"
+        creates: "{{ ansible_env.HOME }}/src/openmpi-{{ openmpi_version }}/Makefile"
+ 
+    - name: Build OpenMPI
+      shell: make -j$(nproc)
+      args:
+        chdir: "{{ ansible_env.HOME }}/src/openmpi-{{ openmpi_version }}"
+        creates: "{{ openmpi_prefix }}/bin/mpirun"
+ 
+    - name: Install OpenMPI
+      shell: make install
+      args:
+        chdir: "{{ ansible_env.HOME }}/src/openmpi-{{ openmpi_version }}"
+        creates: "{{ openmpi_prefix }}/bin/mpirun"
+ 
+    ########################################
+    # HPL
+    ########################################
+    - name: Download HPL source
+      get_url:
+        url: "http://www.netlib.org/benchmark/hpl/hpl-2.3.tar.gz"
+        dest: "{{ ansible_env.HOME }}/hpl-2.3.tar.gz"
+ 
+    - name: Unpack HPL
+      unarchive:
+        src: "{{ ansible_env.HOME }}/hpl-2.3.tar.gz"
+        dest: "{{ ansible_env.HOME }}/"
+        remote_src: yes
+        creates: "{{ hpl_dir }}"
+ 
+    - name: Rename HPL directory
+      shell: mv {{ ansible_env.HOME }}/hpl-2.3 {{ hpl_dir }}
+      args:
+        creates: "{{ hpl_dir }}"
+ 
+    - name: Copy base Makefile template
+      shell: cp setup/Make.Linux_PII_CBLAS_gm Make.{{ arch_name }}
+      args:
+        chdir: "{{ hpl_dir }}"
+        creates: "{{ hpl_dir }}/Make.{{ arch_name }}"
+ 
+    - name: Configure Make.{{ arch_name }} for source-built OpenBLAS and OpenMPI
+      replace:
+        path: "{{ hpl_dir }}/Make.{{ arch_name }}"
+        regexp: "{{ item.regexp }}"
+        replace: "{{ item.replace }}"
+      loop:
+        - regexp: '^ARCH\s*=.*'
+          replace: "ARCH         = {{ arch_name }}"
+        - regexp: '^TOPdir\s*=.*'
+          replace: "TOPdir       = {{ hpl_dir }}"
+        - regexp: '^MPdir\s*=.*'
+          replace: "MPdir        = {{ openmpi_prefix }}"
+        - regexp: '^MPinc\s*=.*'
+          replace: "MPinc        = -I$(MPdir)/include"
+        - regexp: '^MPlib\s*=.*'
+          replace: "MPlib        = $(MPdir)/lib/libmpi.so"
+        - regexp: '^LAdir\s*=.*'
+          replace: "LAdir        = {{ openblas_prefix }}"
+        - regexp: '^LAinc\s*=.*'
+          replace: "LAinc        ="
+        - regexp: '^LAlib\s*=.*'
+          replace: "LAlib        = $(LAdir)/lib/libopenblas.a"
+        - regexp: '^CC\s*=.*'
+          replace: "CC           = mpicc"
+        - regexp: '^CCFLAGS\s*=.*'
+          replace: "CCFLAGS      = $(HPL_DEFS) -O3 -march=native -mtune=native -fopenmp -fomit-frame-pointer -funroll-loops -W -Wall"
+        - regexp: '^LDFLAGS\s*=.*'
+          replace: "LDFLAGS      = -O3 -fopenmp"
+        - regexp: '^LINKER\s*=.*'
+          replace: "LINKER       = mpicc"
+ 
+    - name: Compile HPL
+      shell: |
+        export MPI_HOME={{ openmpi_prefix }}
+        export PATH=$MPI_HOME/bin:$PATH
+        export LD_LIBRARY_PATH=$MPI_HOME/lib:$LD_LIBRARY_PATH
+        make arch={{ arch_name }}
+      args:
+        chdir: "{{ hpl_dir }}"
+        creates: "{{ hpl_dir }}/bin/{{ arch_name }}/xhpl"
+ 
+    - name: Configure HPL.dat with sensible starting values
+      replace:
+        path: "{{ hpl_dir }}/bin/{{ arch_name }}/HPL.dat"
+        regexp: "{{ item.regexp }}"
+        replace: "{{ item.replace }}"
+      loop:
+        - regexp: '^21776'
+          replace: "21976"
+        - regexp: '^232'
+          replace: "164"
+        - regexp: '^2\s+# of process grids'
+          replace: "1            # of process grids"
+        - regexp: '^2 2\s+Ps'
+          replace: "1            Ps"
+        - regexp: '^2 2\s+Qs'
+          replace: "1            Qs"
+ 
+    ########################################
+    # Verification
+    ########################################
+    - name: Confirm xhpl binary exists
+      stat:
+        path: "{{ hpl_dir }}/bin/{{ arch_name }}/xhpl"
+      register: xhpl_stat
+ 
+    - name: Report build result
+      debug:
+        msg: >
+          {% if xhpl_stat.stat.exists %}
+          SUCCESS - xhpl binary at {{ hpl_dir }}/bin/{{ arch_name }}/xhpl
+          Run with: cd {{ hpl_dir }}/bin/{{ arch_name }} && ./xhpl
+          OpenBLAS is multithreaded by default - no mpirun needed for single node.
+          {% else %}
+          FAILED - xhpl not found. To recompile:
+          cd {{ hpl_dir }} && make clean arch={{ arch_name }} && make arch={{ arch_name }}
+          {% endif %}
+ 
+
