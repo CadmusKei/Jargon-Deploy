@@ -3,7 +3,7 @@
   gather_facts: yes
 
   vars:
-    home_dir: "{{ ansible_user_dir }}"
+    home_dir: "/home/jargon"
     src_dir: "{{ home_dir }}/src"
     install_base: "{{ home_dir }}/opt"
 
