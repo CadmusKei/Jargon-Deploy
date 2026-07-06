@@ -1,20 +1,38 @@
 ---
-- name: Run HPL with ATLAS
+# Simple, portable runner for HPL benchmarks.
+# Automatically detects user home and runs 'xhpl' from your chosen folder.
+#
+- name: Run HPL
   hosts: head_node
   vars_prompt:
+    - name: binaryFolder
+      prompt: "Which folder under bin/ (e.g., Jargon, ATLAS)?"
+      private: no
     - name: outputFolder
-      prompt: "Which folder should this go?"
+      prompt: "Which folder should this go in (under ~/outputs/)?"
       private: no
     - name: outputNumber
-      prompt: "Which output number to save to (eg: 5)"
+      prompt: "Which output number to save to (eg: 5)?"
       private: no
+
+  vars:
+    home_dir: "{{ ansible_user_dir }}"
+    # Constructs path dynamically: ~/hpl/bin/YourSelectedFolder/
+    hpl_bin_path: "{{ home_dir }}/hpl/bin/{{ binaryFolder }}"
+    output_base: "{{ home_dir }}/outputs"
+
   tasks:
     - name: Create output folder
       file:
-        path: /home/jargon/outputs/{{ outputFolder }}
+        path: "{{ output_base }}/{{ outputFolder }}"
         state: directory
 
     - name: Run HPL
-      shell: ./xhpl > /home/jargon/outputs/{{ outputFolder }}/Output{{ outputNumber }}.txt
+      shell: "./xhpl > {{ output_base }}/{{ outputFolder }}/Output{{ outputNumber }}.txt"
       args:
-        chdir: /home/jargon/hpl/bin/Jargon
+        chdir: "{{ hpl_bin_path }}"
+      ignore_errors: yes
+
+    - name: Report completion
+      debug:
+        msg: "Run finished using {{ binaryFolder }}. Results saved to: {{ output_base }}/{{ outputFolder }}/Output{{ outputNumber }}.txt"

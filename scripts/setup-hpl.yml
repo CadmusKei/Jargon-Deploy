@@ -1,12 +1,21 @@
 ---
-- name: Setup a basic HPL run on headnode
+# Portable: Automates HPL + ATLAS setup.
+#
+- name: Setup HPL with ATLAS
   hosts: head_node
+  gather_facts: yes
+  vars:
+    home_dir: "{{ ansible_user_dir }}"
+    hpl_dir: "{{ home_dir }}/hpl"
+    arch_name: "ATLAS"
+
   tasks:
-    - name: Update
+    - name: Update system packages
       dnf:
         name: "*"
         state: latest
       become: yes
+
     - name: Install dependencies
       dnf:
         name:
@@ -20,48 +29,53 @@
       become: yes
       
     - name: Install HPL
-      shell: wget http://www.netlib.org/benchmark/hpl/hpl-2.3.tar.gz && tar -xzf hpl-2.3.tar.gz && mv hpl-2.3 hpl 
+      shell: >
+        wget -nc http://www.netlib.org/benchmark/hpl/hpl-2.3.tar.gz && 
+        tar -xzf hpl-2.3.tar.gz && 
+        mv hpl-2.3 hpl
       args:
-        chdir: /home/jargon
-        creates: /home/jargon/hpl
+        chdir: "{{ home_dir }}"
+        creates: "{{ hpl_dir }}"
         
-    - name: Remove ZIP
+    - name: Remove tarball
       file: 
-        path: /home/jargon/hpl-2.3.tar.gz 
+        path: "{{ home_dir }}/hpl-2.3.tar.gz"
         state: absent
-      become: yes
       
     - name: Copy Makefile template
-      shell: cp setup/Make.Linux_PII_CBLAS_gm Make.Jargon
+      command: cp setup/Make.Linux_PII_CBLAS_gm Make.{{ arch_name }}
       args:
-        chdir: /home/jargon/hpl
-        creates: /home/jargon/hpl/Make.Jargon
-    - name: Edit Make.Jargon for HPL
+        chdir: "{{ hpl_dir }}"
+        creates: "{{ hpl_dir }}/Make.{{ arch_name }}"
+
+    - name: Configure Make.{{ arch_name }}
       replace:
-        path: /home/jargon/hpl/Make.Jargon
+        path: "{{ hpl_dir }}/Make.{{ arch_name }}"
         regexp: "{{ item.regexp }}"
         replace: "{{ item.replace }}"
       loop:
-        - { regexp: '^ARCH\s*=.*', replace: 'ARCH = Jargon' }
+        - { regexp: '^ARCH\s*=.*', replace: 'ARCH = {{ arch_name }}' }
         - { regexp: '^MPdir\s*=.*', replace: 'MPdir = /usr/lib64/openmpi' }
         - { regexp: '^LAdir\s*=.*', replace: 'LAdir = /usr/lib64/atlas' }
         - { regexp: '^LAlib\s*=.*', replace: 'LAlib = $(LAdir)/libtatlas.so $(LAdir)/libsatlas.so' }
         - { regexp: '^CC\s*=.*', replace: 'CC = mpicc' }
         - { regexp: '^LINKER\s*=.*', replace: 'LINKER = mpicc' }
-        - { regexp: '^TOPdir\s*=.*', replace: 'TOPdir = /home/jargon/hpl' }
+        - { regexp: '^TOPdir\s*=.*', replace: 'TOPdir = {{ hpl_dir }}' }
+
     - name: Run make
-      shell: make arch=Jargon
+      shell: make arch={{ arch_name }}
       args:
-        chdir: /home/jargon/hpl
-        creates: /home/jargon/hpl/bin/Jargon
+        chdir: "{{ hpl_dir }}"
+        creates: "{{ hpl_dir }}/bin/{{ arch_name }}"
       environment:
         PATH: "/usr/lib64/openmpi/bin:{{ ansible_env.PATH }}"
-    - name: Edit HPL.dat
+
+    - name: Edit HPL.dat for single-node run
       replace:
-        path: /home/jargon/hpl/bin/Jargon/HPL.dat
+        path: "{{ hpl_dir }}/bin/{{ arch_name }}/HPL.dat"
         regexp: "{{ item.regexp }}"
         replace: "{{ item.replace }}"
       loop:
-        - { regexp: '^\d\s*# of process grids \(P x Q\)', replace: '1      # of process grids (P x Q)' }
-        - { regexp: '^\d\s\d\s\d\s*Ps', replace: '1      Ps' }
-        - { regexp: '^\d\s\d\s\d\s*Qs', replace: '1      Qs' }
+        - { regexp: '^\d\s*# of process grids \(P x Q\)', replace: '1     # of process grids (P x Q)' }
+        - { regexp: '^\d\s\d\s\d\s*Ps', replace: '1     Ps' }
+        - { regexp: '^\d\s\d\s\d\s*Qs', replace: '1     Qs' }

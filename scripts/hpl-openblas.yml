@@ -1,6 +1,6 @@
 ---
-# Builds OpenBLAS and OpenMPI from source, then compiles HPL.
-# Portable: Uses dynamic paths based on the current logged-in user.
+# Portable: Builds OpenBLAS and OpenMPI from source, then compiles HPL.
+# Automatically detects user home and uses 'OpenBLAS' as the architecture name.
 #
 - name: Build OpenBLAS, OpenMPI from source and compile HPL
   hosts: compute_nodes
@@ -9,12 +9,10 @@
     openblas_version: "v0.3.29"
     openmpi_version: "5.0.10"
     openmpi_major: "v5.0"
-    arch_name: "Jargon_OpenBLAS"
+    arch_name: "OpenBLAS"
 
-    # DYNAMIC PATHS: Automatically resolves to the user running the script
+    # DYNAMIC PATHS
     home_dir: "{{ ansible_user_dir }}"
-    user_name: "{{ ansible_user_id }}"
-    
     src_dir: "{{ home_dir }}/src"
     install_base: "{{ home_dir }}/opt"
     openblas_prefix: "{{ install_base }}/openblas"
@@ -36,7 +34,7 @@
           - wget
           - python3
         state: present
-      become: yes  # Only escalate for system-level dependencies
+      become: yes
 
     - name: Ensure src directory exists
       file:
