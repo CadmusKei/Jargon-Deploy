@@ -5,10 +5,10 @@
   hosts: head_node
   gather_facts: yes
   vars:
-    home_dir: "{{ ansible_user_dir }}"
+    hpl_user: jargon
+    home_dir: "/home/{{ hpl_user }}"
     hpl_dir: "{{ home_dir }}/hpl"
     arch_name: "ATLAS"
-
   tasks:
     - name: Update system packages
       dnf:
@@ -27,26 +27,32 @@
           - nano
         state: present
       become: yes
-      
+
     - name: Install HPL
       shell: >
-        wget -nc http://www.netlib.org/benchmark/hpl/hpl-2.3.tar.gz && 
-        tar -xzf hpl-2.3.tar.gz && 
+        wget -nc http://www.netlib.org/benchmark/hpl/hpl-2.3.tar.gz &&
+        tar -xzf hpl-2.3.tar.gz &&
         mv hpl-2.3 hpl
       args:
         chdir: "{{ home_dir }}"
         creates: "{{ hpl_dir }}"
-        
+      become: yes
+      become_user: "{{ hpl_user }}"
+
     - name: Remove tarball
-      file: 
+      file:
         path: "{{ home_dir }}/hpl-2.3.tar.gz"
         state: absent
-      
+      become: yes
+      become_user: "{{ hpl_user }}"
+
     - name: Copy Makefile template
       command: cp setup/Make.Linux_PII_CBLAS_gm Make.{{ arch_name }}
       args:
         chdir: "{{ hpl_dir }}"
         creates: "{{ hpl_dir }}/Make.{{ arch_name }}"
+      become: yes
+      become_user: "{{ hpl_user }}"
 
     - name: Configure Make.{{ arch_name }}
       replace:
@@ -61,6 +67,8 @@
         - { regexp: '^CC\s*=.*', replace: 'CC = mpicc' }
         - { regexp: '^LINKER\s*=.*', replace: 'LINKER = mpicc' }
         - { regexp: '^TOPdir\s*=.*', replace: 'TOPdir = {{ hpl_dir }}' }
+      become: yes
+      become_user: "{{ hpl_user }}"
 
     - name: Run make
       shell: make arch={{ arch_name }}
@@ -69,6 +77,8 @@
         creates: "{{ hpl_dir }}/bin/{{ arch_name }}"
       environment:
         PATH: "/usr/lib64/openmpi/bin:{{ ansible_env.PATH }}"
+      become: yes
+      become_user: "{{ hpl_user }}"
 
     - name: Edit HPL.dat for single-node run
       replace:
@@ -79,3 +89,5 @@
         - { regexp: '^\d\s*# of process grids \(P x Q\)', replace: '1     # of process grids (P x Q)' }
         - { regexp: '^\d\s\d\s\d\s*Ps', replace: '1     Ps' }
         - { regexp: '^\d\s\d\s\d\s*Qs', replace: '1     Qs' }
+      become: yes
+      become_user: "{{ hpl_user }}"
