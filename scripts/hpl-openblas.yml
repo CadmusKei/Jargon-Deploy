@@ -1,165 +1,153 @@
----
-# Portable: Builds OpenBLAS and OpenMPI from source, then compiles HPL.
-# Automatically detects user home and uses 'OpenBLAS' as the architecture name.
-#
-- name: Build OpenBLAS, OpenMPI from source and compile HPL
+- name: Build OpenBLAS, OpenMPI and compile HPL (CHPC tuned)
   hosts: compute_nodes
   gather_facts: yes
-  vars:
-    openblas_version: "v0.3.29"
-    openmpi_version: "5.0.10"
-    openmpi_major: "v5.0"
-    arch_name: "OpenBLAS"
 
-    # DYNAMIC PATHS
+  vars:
     home_dir: "{{ ansible_user_dir }}"
     src_dir: "{{ home_dir }}/src"
     install_base: "{{ home_dir }}/opt"
+
+    openblas_version: "v0.3.26"
+    openmpi_version: "4.1.4"
+    openmpi_major: "v4.1"
+
     openblas_prefix: "{{ install_base }}/openblas"
     openmpi_prefix: "{{ install_base }}/openmpi"
     hpl_dir: "{{ home_dir }}/hpl"
 
+    # CPU tuning (change after lscpu on real nodes)
+    cpu_arch: "native"   # or cascadelake / zen2 etc
+
   tasks:
-    ########################################
-    # Dependencies
-    ########################################
-    - name: Install build dependencies
-      dnf:
-        name:
-          - gcc
-          - gcc-c++
-          - gcc-gfortran
-          - make
-          - git
-          - wget
-          - python3
-        state: present
-      become: yes
 
-    - name: Ensure src directory exists
-      file:
-        path: "{{ src_dir }}"
-        state: directory
-        mode: '0755'
+  ########################################
+  # Dependencies
+  ########################################
+  - name: Install build dependencies (Rocky/RHEL)
+    dnf:
+      name:
+        - "@Development Tools"
+        - gfortran
+        - git
+        - wget
+        - make
+      state: present
+    become: yes
 
-    ########################################
-    # OpenBLAS
-    ########################################
-    - name: Clone OpenBLAS source
-      git:
-        repo: https://github.com/xianyi/OpenBLAS.git
-        dest: "{{ src_dir }}/OpenBLAS"
-        version: "{{ openblas_version }}"
-        force: no
+  - name: Create directories
+    file:
+      path: "{{ item }}"
+      state: directory
+      mode: '0755'
+    loop:
+      - "{{ src_dir }}"
+      - "{{ install_base }}"
+      - "{{ hpl_dir }}"
 
-    - name: Build OpenBLAS
-      shell: make DYNAMIC_ARCH=1 -j$(nproc)
-      args:
-        chdir: "{{ src_dir }}/OpenBLAS"
-        creates: "{{ src_dir }}/OpenBLAS/libopenblas.a"
+  ########################################
+  # OPENBLAS
+  ########################################
+  - name: Clone OpenBLAS
+    git:
+      repo: https://github.com/xianyi/OpenBLAS.git
+      dest: "{{ src_dir }}/OpenBLAS"
+      version: "{{ openblas_version }}"
+      force: no
 
-    - name: Install OpenBLAS
-      shell: make PREFIX={{ openblas_prefix }} install
-      args:
-        chdir: "{{ src_dir }}/OpenBLAS"
-        creates: "{{ openblas_prefix }}/lib/libopenblas.a"
+  - name: Build OpenBLAS (no dynamic arch)
+    shell: |
+      make -j$(nproc)
+    args:
+      chdir: "{{ src_dir }}/OpenBLAS"
 
-    ########################################
-    # OpenMPI
-    ########################################
-    - name: Download OpenMPI tarball
-      shell: >
-        wget --no-check-certificate -nc -q --show-progress 
-        -O {{ src_dir }}/openmpi-{{ openmpi_version }}.tar.gz 
-        https://download.open-mpi.org/release/open-mpi/{{ openmpi_major }}/openmpi-{{ openmpi_version }}.tar.gz
-      args:
-        creates: "{{ src_dir }}/openmpi-{{ openmpi_version }}.tar.gz"
+  - name: Install OpenBLAS
+    shell: |
+      make PREFIX={{ openblas_prefix }} install
+    args:
+      chdir: "{{ src_dir }}/OpenBLAS"
 
-    - name: Unpack OpenMPI tarball
-      unarchive:
-        src: "{{ src_dir }}/openmpi-{{ openmpi_version }}.tar.gz"
-        dest: "{{ src_dir }}/"
-        remote_src: yes
-        creates: "{{ src_dir }}/openmpi-{{ openmpi_version }}"
+  ########################################
+  # OPENMPI
+  ########################################
+  - name: Download OpenMPI
+    shell: |
+      wget -nc -q \
+      https://download.open-mpi.org/release/open-mpi/v4.1/openmpi-4.1.4.tar.gz \
+      -O {{ src_dir }}/openmpi.tar.gz
+    args:
+      creates: "{{ src_dir }}/openmpi.tar.gz"
 
-    - name: Configure OpenMPI
-      shell: |
-        CFLAGS="-Ofast -march=native -mtune=native" \
-        ./configure --prefix={{ openmpi_prefix }}
-      args:
-        chdir: "{{ src_dir }}/openmpi-{{ openmpi_version }}"
-        creates: "{{ src_dir }}/openmpi-{{ openmpi_version }}/Makefile"
+  - name: Extract OpenMPI
+    unarchive:
+      src: "{{ src_dir }}/openmpi.tar.gz"
+      dest: "{{ src_dir }}"
+      remote_src: yes
+      creates: "{{ src_dir }}/openmpi-4.1.4"
 
-    - name: Build OpenMPI
-      shell: make -j$(nproc)
-      args:
-        chdir: "{{ src_dir }}/openmpi-{{ openmpi_version }}"
-        creates: "{{ openmpi_prefix }}/bin/mpirun"
+  - name: Configure OpenMPI
+    shell: |
+      CFLAGS="-Ofast -march={{ cpu_arch }} -mtune={{ cpu_arch }}" \
+      ./configure --prefix={{ openmpi_prefix }} --enable-mpi1-compatibility
+    args:
+      chdir: "{{ src_dir }}/openmpi-4.1.4"
 
-    - name: Install OpenMPI
-      shell: make install
-      args:
-        chdir: "{{ src_dir }}/openmpi-{{ openmpi_version }}"
-        creates: "{{ openmpi_prefix }}/bin/mpicc"
+  - name: Build OpenMPI
+    shell: make -j$(nproc)
+    args:
+      chdir: "{{ src_dir }}/openmpi-4.1.4"
 
-    ########################################
-    # HPL
-    ########################################
-    - name: Download HPL source
-      shell: >
-        wget --no-check-certificate -nc -q --show-progress 
-        -O {{ src_dir }}/hpl-2.3.tar.gz 
-        http://www.netlib.org/benchmark/hpl/hpl-2.3.tar.gz
-      args:
-        creates: "{{ src_dir }}/hpl-2.3.tar.gz"
+  - name: Install OpenMPI
+    shell: make install
+    args:
+      chdir: "{{ src_dir }}/openmpi-4.1.4"
 
-    - name: Ensure target HPL directory exists
-      file:
-        path: "{{ hpl_dir }}"
-        state: directory
+  ########################################
+  # HPL
+  ########################################
+  - name: Download HPL
+    shell: |
+      wget -nc -q http://www.netlib.org/benchmark/hpl/hpl-2.3.tar.gz \
+      -O {{ src_dir }}/hpl.tar.gz
+    args:
+      creates: "{{ src_dir }}/hpl.tar.gz"
 
-    - name: Unpack HPL directly to target
-      unarchive:
-        src: "{{ src_dir }}/hpl-2.3.tar.gz"
-        dest: "{{ hpl_dir }}/"
-        remote_src: yes
-        extra_opts:
-          - --strip-components=1
-        creates: "{{ hpl_dir }}/README"
+  - name: Extract HPL
+    unarchive:
+      src: "{{ src_dir }}/hpl.tar.gz"
+      dest: "{{ hpl_dir }}"
+      remote_src: yes
+      extra_opts: [--strip-components=1]
 
-    - name: Copy base Makefile template
-      command: cp setup/Make.Linux_PII_CBLAS_gm Make.{{ arch_name }}
-      args:
-        chdir: "{{ hpl_dir }}"
-        creates: "{{ hpl_dir }}/Make.{{ arch_name }}"
+  - name: Copy Makefile
+    command: cp setup/Make.Linux_PII_CBLAS_gm Make.compile_BLAS_MPI
+    args:
+      chdir: "{{ hpl_dir }}"
+      creates: "{{ hpl_dir }}/Make.compile_BLAS_MPI"
 
-    - name: Configure Make.{{ arch_name }} for custom OpenBLAS and OpenMPI
-      replace:
-        path: "{{ hpl_dir }}/Make.{{ arch_name }}"
-        regexp: "{{ item.regexp }}"
-        replace: "{{ item.replace }}"
-      loop:
-        - { regexp: '^ARCH\s*=.*', replace: "ARCH         = {{ arch_name }}" }
-        - { regexp: '^TOPdir\s*=.*', replace: "TOPdir       = {{ hpl_dir }}" }
-        - { regexp: '^MPdir\s*=.*', replace: "MPdir        = {{ openmpi_prefix }}" }
-        - { regexp: '^MPinc\s*=.*', replace: "MPinc        = -I$(MPdir)/include" }
-        - { regexp: '^MPlib\s*=.*', replace: "MPlib        = $(MPdir)/lib/libmpi.so" }
-        - { regexp: '^LAdir\s*=.*', replace: "LAdir        = {{ openblas_prefix }}" }
-        - { regexp: '^LAinc\s*=.*', replace: "LAinc        =" }
-        - { regexp: '^LAlib\s*=.*', replace: "LAlib        = $(LAdir)/lib/libopenblas.a" }
-        - { regexp: '^CC\s*=.*', replace: "CC           = {{ openmpi_prefix }}/bin/mpicc" }
-        - { regexp: '^LINKER\s*=.*', replace: "LINKER       = {{ openmpi_prefix }}/bin/mpicc" }
-        - { regexp: '^CCFLAGS\s*=.*', replace: "CCFLAGS      = $(HPL_DEFS) -O3 -fomit-frame-pointer -funroll-loops -W -Wall" }
-        - { regexp: '^LDFLAGS\s*=.*', replace: "LDFLAGS      = -O3" }
+  - name: Configure HPL Makefile
+    replace:
+      path: "{{ hpl_dir }}/Make.compile_BLAS_MPI"
+      regexp: "{{ item.regexp }}"
+      replace: "{{ item.replace }}"
+    loop:
+      - { regexp: '^TOPdir.*', replace: "TOPdir       = {{ hpl_dir }}" }
 
-    - name: Compile HPL
-      shell: |
-        export LD_LIBRARY_PATH={{ openmpi_prefix }}/lib:$LD_LIBRARY_PATH
-        make arch={{ arch_name }}
-      args:
-        chdir: "{{ hpl_dir }}"
-        creates: "{{ hpl_dir }}/bin/{{ arch_name }}/xhpl"
+      - { regexp: '^MPdir.*', replace: "MPdir        = {{ openmpi_prefix }}" }
+      - { regexp: '^MPlib.*', replace: "MPlib        = $(MPdir)/lib/libmpi.so" }
 
-    - name: Report Success
-      debug:
-        msg: "HPL successfully compiled to {{ hpl_dir }}/bin/{{ arch_name }}/xhpl"
+      - { regexp: '^LAdir.*', replace: "LAdir        = {{ openblas_prefix }}" }
+      - { regexp: '^LAlib.*', replace: "LAlib        = $(LAdir)/lib/libopenblas.a" }
+
+      - { regexp: '^CC.*', replace: "CC           = $(MPdir)/bin/mpicc" }
+      - { regexp: '^LINKER.*', replace: "LINKER       = $(MPdir)/bin/mpicc" }
+
+      - { regexp: '^CCFLAGS.*', replace: "CCFLAGS      = $(HPL_DEFS) -O3 -march={{ cpu_arch }} -mtune={{ cpu_arch }} -fopenmp -funroll-loops" }
+      - { regexp: '^LDFLAGS.*', replace: "LDFLAGS      = -O3 -fopenmp" }
+
+  - name: Build HPL
+    shell: |
+      export PATH={{ openmpi_prefix }}/bin:$PATH
+      export LD_LIBRARY_PATH={{ openmpi_prefix }}/lib:$LD_LIBRARY_PATH
+      make arch=compile_BLAS_MPI
+    args:
+      chdir: "{{ hpl_dir }}"
