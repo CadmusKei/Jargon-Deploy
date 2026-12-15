@@ -1,5 +1,11 @@
 # Jargon-Deploy
 
+![Ansible](https://img.shields.io/badge/Ansible-playbooks-ee0000?style=for-the-badge&logo=ansible&logoColor=white)
+![HPL](https://img.shields.io/badge/HPL-benchmarking-1f6feb?style=for-the-badge)
+![Netbird](https://img.shields.io/badge/Netbird-VPN-f68e5f?style=for-the-badge)
+![Make](https://img.shields.io/badge/Make-shortcuts-6d8086?style=for-the-badge)
+![CHPC](https://img.shields.io/badge/CHPC-SCC26-8957e5?style=for-the-badge)
+
 Bootstrap repository cloned onto HPC clusters to automate Team Jargon's provisioning, configuration and benchmarking process.
 
 Team Jargon (University of the Western Cape) used this repository while preparing for the CHPC 2026 Student Cluster Competition.
