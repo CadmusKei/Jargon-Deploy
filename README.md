@@ -8,7 +8,7 @@
 
 Bootstrap repository cloned onto HPC clusters to automate Team Jargon's provisioning, configuration and benchmarking process.
 
-Team Jargon (University of the Western Cape) used this repository while preparing for the CHPC 2026 Student Cluster Competition.
+Team Jargon (University of the Western Cape) used this repository for the CHPC 2026 Student Cluster Competition (selection round).
 
 ## Purpose
 
